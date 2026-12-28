@@ -1,0 +1,46 @@
+{
+  "package": "com.bandcam.app",
+  "name": "BandCam",
+  "versionName": "1.3.0",
+  "versionCode": 13,
+  "minPlatformVersion": 1200,
+  "minAPILevel": 1,
+  "icon": "/common/icon.png",
+  "deviceTypeList": [
+    "watch"
+  ],
+  "features": [
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.app"
+    },
+    {
+      "name": "system.storage"
+    },
+    {
+      "name": "system.file"
+    },
+    {
+      "name": "system.vibrator"
+    }
+  ],
+  "config": {
+    "designWidth": 192
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index"
+      }
+    }
+  },
+  "display": {
+    "titleBar": false,
+    "fullScreen": true,
+    "backgroundColor": "#000000",
+    "screenOrientation": "portrait"
+  }
+}

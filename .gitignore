@@ -1,0 +1,11 @@
+**/build/
+**/.gradle/
+android/local.properties
+android/app/libs/*.aar
+band/node_modules/
+band/sign/
+band/dist/
+builds/
+releases/
+.temp_band/
+AGENTS.md

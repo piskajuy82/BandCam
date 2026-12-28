@@ -1,0 +1,387 @@
+<template>
+  <div class="screen" onswipe="swipe">
+    <text class="head">BandCam</text>
+    <text class="info">{{ recording ? '● ЗАПИСЬ' : status }}</text>
+    <text if="{{ !settings && countdown }}" class="avg">Таймер · {{ countdown }} с</text>
+    <stack class="{{ settings ? 'mini' : 'full' }}">
+      <image if="{{ first }}" class="photo {{ settings ? 'mini' : 'full' }}" src="{{ first }}" alt="blank" oncomplete="firstLoaded" onerror="firstFailed"></image>
+      <image if="{{ second }}" class="photo {{ settings ? 'mini' : 'full' }}" src="{{ second }}" alt="blank" oncomplete="secondLoaded" onerror="secondFailed"></image>
+      <text if="{{ !first && !second }}" class="waiting">Ожидание камеры</text>
+    </stack>
+    <div if="{{ !settings }}" class="actions">
+      <text class="key" onclick="flip">⇄</text>
+      <text class="{{ recording ? 'shutter stop' : 'shutter' }}" onclick="shutterTap" onlongpress="shutterHold">{{ recording ? '■' : '●' }}</text>
+      <text class="key" onclick="menu">⚙</text>
+    </div>
+    <div if="{{ !settings }}" class="zoomrow">
+      <text class="zoomkey" onclick="zoomOut">-</text>
+      <text class="zoomval">Зум · {{ zoomPercent }}%</text>
+      <text class="zoomkey" onclick="zoomIn">+</text>
+    </div>
+    <div if="{{ settings }}" class="options">
+      <text class="choice" onclick="smooth">{{ preset === 'smooth' ? '✓ ' : '' }}Плавно</text>
+      <text class="choice" onclick="balance">{{ preset === 'balance' ? '✓ ' : '' }}Баланс</text>
+      <text class="choice" onclick="qualityMode">{{ preset === 'quality' ? '✓ ' : '' }}Качество</text>
+      <text class="choice" onclick="cycleBuffer">Буфер · {{ buffer }} мс</text>
+      <text class="choice" onclick="cycleTimer">Таймер · {{ timer }} с</text>
+      <text class="choice" onclick="menu">Назад</text>
+      <text class="author">Автор: piskajuy82</text>
+    </div>
+  </div>
+</template>
+<style>
+.screen { width:100%;height:100%;background-color:#000000;flex-direction:column;align-items:center;justify-content:center; }
+.head { font-size:19px;color:#ffffff;text-align:center;width:134px;height:26px; }
+.info { font-size:14px;color:#91c8ba;width:163px;height:26px;text-align:center;lines:1;text-overflow:ellipsis; }
+.avg { font-size:12px;color:#91c8ba;width:174px;height:18px;text-align:center;lines:1;text-overflow:ellipsis; }
+.finder {align-items:center;justify-content:center; }
+.photo { object-fit:contain; }
+.full { width:192px;height:252px; }
+.mini { width:52px;height:50px; }
+.waiting { width:160px;color:#aab8b4;font-size:17px;text-align:center; }
+.actions { width:162px;height:50px;margin-top:8px;align-items:center;justify-content:space-between; }
+.key { width:46px;height:44px;border-radius:22px;background-color:#25342e;color:#ffffff;text-align:center;font-size:23px; }
+.shutter { width:52px;height:50px;border-radius:25px;background-color:#92efd1;color:#124c40;text-align:center;font-size:26px; }
+.stop { background-color:#ff6b6b;color:#ffffff; }
+.zoomrow { width:162px;height:32px;margin-top:4px;align-items:center;justify-content:space-between; }
+.zoomkey { width:40px;height:30px;border-radius:15px;background-color:#25342e;color:#ffffff;text-align:center;font-size:21px; }
+.zoomval { width:76px;height:30px;color:#ecfff8;font-size:14px;text-align:center; }
+.options { width:170px;flex-direction:column;align-items:center; }
+.choice { width:154px;height:36px;margin-top:3px;border-radius:18px;background-color:#25342e;color:#ecfff8;font-size:16px;text-align:center; }
+.author { width:170px;height:18px;margin-top:4px;color:#acbdb6;font-size:12px;text-align:center; }
+</style>
+<script>
+import interconnect from '@system.interconnect'
+import app from '@system.app'
+import storage from '@system.storage'
+import vibrator from '@system.vibrator'
+import { receiver, writer, discard } from '../../common/frames'
+
+const path = '/bandcam/v1'
+const presets = ['smooth', 'balance', 'quality']
+const maxBatch = 6
+const maxQueue = 8
+const bufferChoices = [0, 200, 450]
+const timerChoices = [0, 3, 10]
+export default {
+  private: { settings:false, first:'', second:'', status:'Нет связи', countdown:'', preset:'balance',
+    buffer:200, timer:0, zoom:0, zoomPercent:0, recording:false },
+  onInit() {
+    this.playQueue=[]
+    this.newest=0
+    this.assembler = receiver()
+    this.writeImage = writer()
+    this.lastPacket = 0
+    this.visible = false
+    this.origin = 0
+    this.front = null
+    this.candidate = null
+    this.writing = false
+    this.confirmed = false
+    this.reportsSince = 0
+    this.shootTimer = null
+    this.timerLeft = 0
+    this.holdClick=false
+    try {
+    storage.get({key:'camera',success:raw=>{
+      if (!this.confirmed && raw) { try { this.showCfg(JSON.parse(raw)) } catch(e) {} }
+    }})
+    storage.get({key:'buffer',success:raw=>{
+      const value = Number(raw)
+      if (bufferChoices.indexOf(value) >= 0) this.buffer = value
+    }})
+    storage.get({key:'timer',success:raw=>{
+      const value = Number(raw)
+      if (timerChoices.indexOf(value) >= 0) this.timer = value
+    }})
+    } catch (e) { this.status="Хранилище недоступно" }
+    this.attach()
+  },
+  attach() {
+    try { this.channel = interconnect.instance() } catch (e) { this.channel=null }
+    if (!this.channel) { this.status="Нет Interconnect"; return }
+    this.channel.onopen = () => this.sync()
+    this.channel.onclose = () => this.lost()
+    this.channel.onerror = () => this.lost()
+    this.channel.onmessage = event => {
+      let m = event.data
+      try { if (typeof m === 'string') m = JSON.parse(m) } catch(e) { return }
+      if (!m || m.path !== path || !this.visible) return
+      this.lastPacket = Date.now()
+      if (m.t === 'ready') { this.newest=0; this.sync() }
+      if (m.t === 'cfg') {
+        this.confirmed = true
+        this.showCfg(m)
+        const value = JSON.stringify(m)
+        if (value !== this.saved) { this.saved=value; try { storage.set({key:'camera',value}) } catch(e) {} }
+      }
+      if (m.t === 'batch' && m.items && m.items.length<=maxBatch) {
+        const tail=m.items[m.items.length-1]
+        if(tail && tail.at) {
+          const observed=Date.now()-tail.at
+          if(!this.origin) this.origin=observed
+          else if(Math.abs(observed-this.origin)>Math.max(100,this.buffer/2)) this.rebase(observed)
+        }
+        for(const item of m.items) {
+          const bytes=this.assembler.expand(item)
+          if(!bytes) continue
+          if(item.id<=this.newest) continue
+          this.newest=item.id
+          if(item.at && this.origin) {
+            const due=Math.min(Date.now()+this.buffer+120,this.origin+item.at+this.buffer)
+            this.playQueue.push({id:item.id,bytes,due})
+            while(this.playQueue.length>maxQueue) this.playQueue.shift()
+            this.playNext()
+          }
+          else if(this.pending || this.writing) this.queued={id:item.id,bytes,fast:true}
+          else this.present(item.id,bytes,true)
+        }
+      }
+      if (m.t === 'frame') {
+        if (m.fast && m.i===0) {
+          if (m.id<=this.newest) return
+          this.newest=m.id
+        }
+        if (m.fast && m.id!==this.newest) return
+        if (!m.fast && (this.writing || this.pending)) {
+          // A new transfer may start after the phone timed out waiting for image.complete.
+          if (m.i===0 && !this.writing) this.reject()
+          else return
+        }
+        let bytes
+        try { bytes=this.assembler.add(m) } catch (e) { this.assembler.reset(); this.status='Ошибка кадра'; return }
+        if (bytes) {
+          if (this.pending || this.writing) this.queued={id:m.id,bytes,fast:m.fast}
+          else this.present(m.id,bytes,m.fast)
+        }
+      }
+      if ((m.t === 'photo_ok' || m.t === 'photo_error') && m.request === this.request) {
+        this.request=''
+        this.status = m.t === 'photo_ok' ? 'Сохранено' : 'Ошибка фото'
+        if (m.t === 'photo_ok') vibrator.vibrate({mode:'short'})
+      }
+    }
+  },
+  present(id,bytes,fast) {
+    this.fast=fast
+    this.pending=id
+    this.writing=true
+    const layer=this.front==='first' ? 'second' : 'first'
+    const ready=uri=>{
+      if (this.pending!==id || !this.visible) { discard(uri); this.writing=false; return }
+      this.candidate=layer
+      this[layer]=uri
+      clearTimeout(this.decodeTimer)
+      this.decodeTimer=setTimeout(()=>{if(this.pending===id) this.reject()},2000)
+    }
+    this.writeImage(bytes,uri=>{
+      this.writing=false
+      ready(uri)
+    },()=>{
+      this.writing=false
+      if (this.pending===id) this.reject()
+    })
+  },
+  playNext() {
+    clearTimeout(this.playTimer)
+    if (!this.visible || this.pending || this.writing || !this.playQueue.length) return
+    const now=Date.now()
+    while(this.playQueue.length>1 && this.playQueue[1].due<=now) this.playQueue.shift()
+    const frame=this.playQueue[0]
+    if(frame.due>now) {
+      this.playTimer=setTimeout(()=>this.playNext(),frame.due-now)
+      return
+    }
+    this.playQueue.shift()
+    this.present(frame.id,frame.bytes,true)
+  },
+  drain() {
+    const next=this.queued
+    this.queued=null
+    if(next && this.visible) this.present(next.id,next.bytes,next.fast)
+    else this.playNext()
+  },
+  showCfg(m) {
+    if (presets.indexOf(m.preset) >= 0) this.preset=m.preset
+    const z=Number(m.zoom)
+    if (!isNaN(z)) { this.zoom=Math.max(0,Math.min(1,z)); this.zoomPercent=Math.round(this.zoom*100) }
+    this.recording=!!m.recording
+  },
+  firstLoaded() { this.loaded('first') },
+  secondLoaded() { this.loaded('second') },
+  firstFailed() { if(this.candidate==='first') this.reject() },
+  secondFailed() { if(this.candidate==='second') this.reject() },
+  clearLayer(layer) {
+    if (!layer) return
+    const uri=this[layer]
+    this[layer]=''
+    discard(uri)
+  },
+  loaded(layer) {
+    if (!this.pending || this.writing || this.candidate!==layer) return
+    const old=this.front
+    this.front=layer
+    this.candidate=null
+    this.clearLayer(old)
+    clearTimeout(this.decodeTimer)
+    const id=this.pending
+    this.pending=0
+    if (this.status !== 'Съёмка') this.status='На связи'
+    this.shownId=id
+    if (!this.fast) this.send('ack',{id})
+    else {
+      this.reportsSince=(this.reportsSince||0)+1
+      if (!this.reportId || this.reportsSince>=4) this.report()
+    }
+    this.drain()
+  },
+  reject() {
+    clearTimeout(this.decodeTimer)
+    const id=this.pending
+    this.pending=0
+    const failed=this.candidate
+    this.candidate=null
+    this.clearLayer(failed)
+    this.status='Ошибка кадра'
+    if (id) this.send('drop',{id})
+    this.drain()
+  },
+
+  send(a,fields) {
+    if(!this.channel) return
+    const data={path,t:'cmd',a}
+    if(fields) for(const k in fields) data[k]=fields[k]
+    try { this.channel.send({data,fail:()=>this.lost()}) } catch(e) { this.lost() }
+  },
+  report() {
+    this.reportId=this.shownId
+    this.reportsSince=0
+    this.send('report',{id:this.shownId})
+  },
+  lost() {
+    this.cancelShoot()
+    clearTimeout(this.playTimer)
+    this.origin=0
+    this.holdClick=false
+    this.queued=null
+    this.playQueue=[]
+    this.newest=0
+    this.reportId=0
+    this.reportsSince=0
+    this.shownId=0
+    clearTimeout(this.decodeTimer)
+    this.assembler.reset()
+    this.status='Нет связи';this.pending=0
+    this.front=null;this.candidate=null
+    this.clearLayer('first');this.clearLayer('second')
+  },
+  sync() {
+    if (!this.visible) return
+    if (!this.channel) this.attach()
+    if (!this.channel) return
+    try {
+      this.channel.getReadyState({success:r=>{
+        if (!this.visible) return
+        if (r.status===1) { this.status='Жду кадр'; this.send('start_stream',{part:4096,fast:true,window:1,batch:true,buffer:this.buffer}) }
+        else this.lost()
+      },fail:()=>this.lost()})
+    } catch(e) { this.lost() }
+  },
+  onShow() {
+    this.visible=true
+    this.sync()
+    clearInterval(this.meter)
+    this.meter=setInterval(()=>{
+      const now=Date.now()
+      if(this.fast && this.shownId) this.report()
+      if (now-this.lastPacket>4000) { this.lastPacket=now; this.sync() }
+    },1000)
+  },
+  onHide() { this.visible=false;clearInterval(this.meter);this.send('stop_stream');this.lost() },
+  flip() { this.send('flip_camera') },
+  shoot() {
+    if (this.shootTimer) { this.cancelShoot(); this.status='Таймер отменён'; return }
+    if (this.timer > 0) {
+      this.timerLeft = this.timer
+      this.countdown = this.timerLeft
+      this.shootTimer = setInterval(()=>{
+        this.timerLeft--
+        if (this.timerLeft > 0) { this.countdown = this.timerLeft; return }
+        clearInterval(this.shootTimer); this.shootTimer=null; this.countdown=''
+        this.fireShutter()
+      },1000)
+      return
+    }
+    this.fireShutter()
+  },
+  fireShutter() { this.request=String(Date.now()); this.status='Съёмка'; this.send('take_photo',{request:this.request}) },
+  cancelShoot() {
+    if (this.shootTimer) { clearInterval(this.shootTimer); this.shootTimer=null }
+    this.timerLeft=0;this.countdown=''
+  },
+  zoomIn() { this.zoomBy(0.1) },
+  zoomOut() { this.zoomBy(-0.1) },
+  zoomBy(delta) {
+    const next=Math.max(0,Math.min(1,Math.round((this.zoom+delta)*100)/100))
+    if (next===this.zoom) return
+    this.zoom=next
+    this.zoomPercent=Math.round(next*100)
+    this.send('set_zoom',{value:next})
+  },
+  shutterTap() {
+    if (this.holdClick) { this.holdClick=false; return }
+    if (this.recording) { this.send('stop_video'); return }
+    this.shoot()
+  },
+  shutterHold() {
+    this.cancelShoot()
+    this.holdClick=true
+    if (!this.recording) this.send('start_video')
+  },
+  cycleBuffer() {
+    const next=bufferChoices[(bufferChoices.indexOf(this.buffer)+1)%bufferChoices.length]
+    this.setBuffer(next)
+    try { storage.set({key:'buffer',value:String(next)}) } catch(e) {}
+    this.send('set_buffer',{ms:next})
+  },
+  setBuffer(value) {
+    const old=this.buffer
+    if(value===old) return
+    const delta=value-old
+    this.buffer=value
+    if(this.origin) {
+      for(const frame of this.playQueue) frame.due+=delta
+      clearTimeout(this.playTimer)
+      if(this.visible) this.playNext()
+    }
+  },
+  rebase(value) {
+    const delta=value-this.origin
+    if(!delta) return
+    this.origin=value
+    for(const frame of this.playQueue) frame.due+=delta
+    clearTimeout(this.playTimer)
+    if(this.visible) this.playNext()
+  },
+  cycleTimer() {
+    this.cancelShoot()
+    const next=timerChoices[(timerChoices.indexOf(this.timer)+1)%timerChoices.length]
+    this.timer=next
+    try { storage.set({key:'timer',value:String(next)}) } catch(e) {}
+  },
+  menu() {
+    this.settings=!this.settings
+
+  },
+  smooth() { this.send('set_preset',{preset:'smooth'}) },
+  balance() { this.send('set_preset',{preset:'balance'}) },
+  qualityMode() { this.send('set_preset',{preset:'quality'}) },
+  swipe(e) {
+    if(e.direction==='left') { if(this.settings) this.menu(); else app.terminate() }
+    else if(!this.settings && e.direction==='up') this.zoomBy(0.1)
+    else if(!this.settings && e.direction==='down') this.zoomBy(-0.1)
+  },
+  onBackPress() { if(this.settings) { this.menu(); return true } return false },
+  onDestroy() { this.visible=false;this.lost();clearTimeout(this.decodeTimer); clearInterval(this.meter); if(!this.channel) return; this.channel.onmessage=null;this.channel.onopen=null;this.channel.onclose=null;this.channel.onerror=null }
+}
+</script>
