@@ -1,5 +1,27 @@
+<div align="center">
+<img src="band/src/common/icon.png" width="104" alt="BandCam icon">
+
 # BandCam
 
+### Камера телефона — на твоём запястье
+### Your phone camera. On your wrist.
+
+![Android](https://img.shields.io/badge/Android-10%2B-8cd5c0?style=flat-square)
+![Android release](https://img.shields.io/badge/APK-1.4.1-8cd5c0?style=flat-square)
+![Band release](https://img.shields.io/badge/RPK-1.4.0-8cd5c0?style=flat-square)
+![Platform](https://img.shields.io/badge/Xiaomi-Vela-8cd5c0?style=flat-square)
+
+**[Скачать / Download](https://github.com/piskajuy82/BandCam/releases/latest)** · **[Что нового / Changelog](CHANGELOG.md)** · **[Автор / Author](https://github.com/piskajuy82)**
+
+Превью · Фото · Видео · Зум · Таймер
+
+</div>
+
+> Проверено пользователем на Xiaomi Smart Band 11. Поддержка Band 9/10 не подтверждена тестированием. Лимиты FPS в таблице — настройки, а не гарантированная частота: результат зависит от связи, сцены и устройства.
+>
+> User-tested on Xiaomi Smart Band 11. Band 9/10 compatibility is not verified. FPS caps are targets, not guaranteed performance.
+
+---
 [Скачать APK и RPK / Download APK + RPK](https://github.com/piskajuy82/BandCam/releases/latest)
 
 [Русский](#русский) · [English](#english)
